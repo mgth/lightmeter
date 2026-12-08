@@ -1,6 +1,9 @@
 //! LightMeter : la sonde ArgyllCMS utilisée en spectromètre de lumière
 //! ambiante. Portage Rust/egui de l'appli WPF de 2016.
 
+// Windows : pas de console derrière la fenêtre (gardée en debug, pour les traces).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod cie1931;
 mod color;
 mod icons;
@@ -103,7 +106,8 @@ impl App {
             rng: color::Rng::seeded(),
         };
         if app.spotread.is_none() {
-            app.message = "spotread (ArgyllCMS) introuvable dans le PATH : mode simulation".into();
+            app.message =
+                "spotread (ArgyllCMS) introuvable (PATH, DisplayCAL, LIGHTMETER_SPOTREAD) : mode simulation".into();
         }
         for a in std::env::args().skip(1).filter(|a| !a.starts_with("--")) {
             app.open_file(PathBuf::from(a).as_path());

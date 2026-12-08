@@ -1,14 +1,19 @@
 //! Session `spotread` (ArgyllCMS) persistante, en mode ambiant spectral.
 //!
 //! Reprend ce que le `ArgyllProbe` C# de LittleBigMouse a appris :
-//! - Argyll 3.5+ refuse `ARGYLL_NOT_INTERACTIVE` (il affiche l'aide et quitte) :
-//!   sous Unix, spotread tourne derrière un pty via `script(1)`.
+//! - Sous Unix, spotread tourne derrière un pty via `script(1)`, comme dans
+//!   LBM (dont un commentaire disait qu'Argyll 3.5 refusait
+//!   `ARGYLL_NOT_INTERACTIVE` : faux avec la 3.5.0 sous Linux, cf. `Link::Pipe`).
 //! - Un seul processus sert toutes les mesures (l'énumération USB coûte cher).
 //! - Le menu est prêt quand la ligne « 'k' to do a calibration » arrive (le
 //!   prompt final n'a pas de saut de ligne).
 //! - Pendant une calibration, on répond par une espace, jamais par 'k' (une
 //!   'k' qui tombe sur le menu relance une calibration complète), et on la
 //!   répète : spotread ne reteste la position de la molette que sur une touche.
+//! - Sous Windows, pas de pty : spotread tourne avec `ARGYLL_NOT_INTERACTIVE`
+//!   (retravaillé pour les pipes MSWin en 3.2.0). Il lit alors chaque touche
+//!   comme un caractère suivi d'un retour, écrits en une seule opération, et
+//!   ses invites (calibration…) n'ont pas de fin de ligne.
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -62,6 +67,38 @@ pub struct Parser {
     pending: Option<Measurement>,
     spectrum_header: Option<(f64, f64)>,
     calibrating: bool,
+    /// L'invite de la ligne en cours a déjà reçu sa touche (via `partial`).
+    answered_partial: bool,
+}
+
+/// Découpe en lignes d'un flux de spotread, avec réponse aux invites dont
+/// la ligne n'est pas encore terminée.
+#[derive(Default)]
+pub struct Stream {
+    parser: Parser,
+    buf: Vec<u8>,
+}
+
+impl Stream {
+    /// Ajoute des octets lus ; renvoie les touches à envoyer.
+    pub fn push(&mut self, data: &[u8], out: &mut Vec<Event>) -> Vec<u8> {
+        self.buf.extend_from_slice(data);
+        let mut keys = Vec::new();
+        while let Some(p) = self.buf.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = self.buf.drain(..=p).collect();
+            keys.extend(self.parser.feed(&String::from_utf8_lossy(&line), out));
+        }
+        if !self.buf.is_empty() {
+            keys.extend(self.parser.partial(&String::from_utf8_lossy(&self.buf), out));
+        }
+        keys
+    }
+
+    /// Fin du flux : la dernière ligne, même sans saut de ligne.
+    pub fn finish(&mut self, out: &mut Vec<Event>) -> Vec<u8> {
+        let rest = std::mem::take(&mut self.buf);
+        if rest.is_empty() { Vec::new() } else { self.parser.feed(&String::from_utf8_lossy(&rest), out) }
+    }
 }
 
 /// Premier nombre qui suit `key` dans `line`.
@@ -77,9 +114,33 @@ fn number_after(line: &str, key: &str) -> Option<f64> {
     rest[..end].parse().ok()
 }
 
+/// Invite de calibration (« Set instrument sensor to calibration position,
+/// and then hit any key to continue »).
+const CALIBRATION_PROMPT: &str = "calibration position";
+
 impl Parser {
     fn pending(&mut self) -> &mut Measurement {
         self.pending.get_or_insert_with(Measurement::default)
+    }
+
+    fn calibration_prompt(&mut self, out: &mut Vec<Event>) -> Vec<u8> {
+        if !self.calibrating {
+            self.calibrating = true;
+            out.push(Event::Calibrating(true));
+            out.push(Event::Message("Placer la sonde en position de calibration".into()));
+        }
+        vec![b' ']
+    }
+
+    /// Début de ligne encore sans fin : une invite qui attend une touche
+    /// (en `ARGYLL_NOT_INTERACTIVE`, les invites n'ont pas de saut de ligne).
+    /// Répond une seule fois ; la ligne complète passera ensuite par `feed`.
+    pub fn partial(&mut self, raw: &str, out: &mut Vec<Event>) -> Vec<u8> {
+        if self.answered_partial || !raw.contains(CALIBRATION_PROMPT) {
+            return Vec::new();
+        }
+        self.answered_partial = true;
+        self.calibration_prompt(out)
     }
 
     /// Traite une ligne ; renvoie les touches à envoyer à spotread.
@@ -178,16 +239,13 @@ impl Parser {
             }
         }
 
-        if t.contains("calibration position") {
-            if !self.calibrating {
-                self.calibrating = true;
-                out.push(Event::Calibrating(true));
-                out.push(Event::Message(
-                    "Placer la sonde en position de calibration".into(),
-                ));
+        if t.contains(CALIBRATION_PROMPT) {
+            // déjà répondu quand l'invite est arrivée sans fin de ligne
+            if !std::mem::take(&mut self.answered_partial) {
+                keys.extend(self.calibration_prompt(out));
             }
-            keys.push(b' ');
         }
+        self.answered_partial = false;
         if t.contains("Calibration complete") || t.contains("Calibration failed") {
             self.calibrating = false;
             out.push(Event::Calibrating(false));
@@ -220,23 +278,84 @@ impl Parser {
     }
 }
 
-/// Chemin de spotread : `LIGHTMETER_SPOTREAD`, sinon le PATH.
+const EXE: &str = if cfg!(windows) { "spotread.exe" } else { "spotread" };
+
+/// Chemin de spotread : `LIGHTMETER_SPOTREAD`, sinon le PATH, sinon le
+/// dossier Argyll configuré dans DisplayCAL, sinon (Windows) les dossiers
+/// `Argyll*` habituels, version la plus récente d'abord.
 pub fn find_spotread() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("LIGHTMETER_SPOTREAD") {
         let p = PathBuf::from(p);
         return p.is_file().then_some(p);
     }
-    let exe = if cfg!(windows) { "spotread.exe" } else { "spotread" };
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|d| d.join(exe))
+    let env_dir = |v: &str| std::env::var_os(v).map(PathBuf::from);
+    let path_dirs = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = path_dirs;
+    dirs.extend(displaycal_argyll_dir());
+    if cfg!(windows) {
+        let roots = [
+            env_dir("ProgramFiles"),
+            env_dir("ProgramFiles(x86)"),
+            env_dir("SystemDrive").map(|d| {
+                let mut root = d.into_os_string();
+                root.push("\\");
+                PathBuf::from(root)
+            }),
+            env_dir("APPDATA").map(|d| d.join("DisplayCAL").join("dl")),
+        ];
+        dirs.extend(roots.into_iter().flatten().flat_map(|r| argyll_installs(&r)));
+    }
+    dirs.into_iter()
+        .flat_map(|d| [d.join(EXE), d.join("bin").join(EXE)])
         .find(|p| p.is_file())
 }
 
+/// `argyll.dir` du DisplayCAL.ini (dossier `bin` ou racine d'Argyll).
+fn displaycal_argyll_dir() -> Option<PathBuf> {
+    let env_dir = |v: &str| std::env::var_os(v).map(PathBuf::from);
+    let config = if cfg!(windows) {
+        env_dir("APPDATA")?
+    } else if cfg!(target_os = "macos") {
+        env_dir("HOME")?.join("Library/Preferences")
+    } else {
+        env_dir("XDG_CONFIG_HOME").or_else(|| env_dir("HOME").map(|h| h.join(".config")))?
+    };
+    let ini = std::fs::read_to_string(config.join("DisplayCAL").join("DisplayCAL.ini")).ok()?;
+    ini_value(&ini, "argyll.dir").map(PathBuf::from)
+}
+
+fn ini_value(ini: &str, key: &str) -> Option<String> {
+    ini.lines().find_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        let v = v.trim().trim_matches('"');
+        (k.trim() == key && !v.is_empty()).then(|| v.to_string())
+    })
+}
+
+/// Sous-dossiers `Argyll*` de `root` (« Argyll_V3.5.0 »…), plus récents d'abord.
+fn argyll_installs(root: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(root) else { return Vec::new() };
+    let mut found: Vec<(Vec<u32>, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.to_ascii_lowercase().starts_with("argyll").then(|| (version_key(&name), e.path()))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.into_iter().map(|(_, p)| p).collect()
+}
+
+/// « Argyll_V3.10.2 » → [3, 10, 2] (tri numérique, pas lexical).
+fn version_key(name: &str) -> Vec<u32> {
+    name.split(|c: char| !c.is_ascii_digit()).filter_map(|s| s.parse().ok()).collect()
+}
+
 /// Instruments listés par `spotread -?` (option -c), sans les ports série
-/// natifs : sans sonde USB, spotread se rabat sur /dev/ttyS0 et y attend
+/// natifs : sans sonde USB, spotread se rabat sur /dev/ttyS0 (ou COM1) et y attend
 /// indéfiniment un instrument série qui ne répondra jamais.
 pub fn list_instruments(exe: &Path) -> Vec<(u32, String)> {
-    let Ok(out) = Command::new(exe).arg("-?").stdin(Stdio::null()).output() else {
+    let Ok(out) = hide_console(Command::new(exe).arg("-?")).stdin(Stdio::null()).output() else {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
@@ -258,11 +377,18 @@ fn parse_instruments(usage: &str) -> Vec<(u32, String)> {
         let Some((n, rest)) = t.split_once(" = ") else { break };
         let Ok(n) = n.trim().parse::<u32>() else { break };
         let name = rest.trim().trim_matches('\'').to_string();
-        if !name.starts_with("/dev/tty") {
+        if !is_serial_port(&name) {
             found.push((n, name));
         }
     }
     found
+}
+
+/// Port série natif : /dev/ttyS0 sous Linux, COM1 sous Windows.
+fn is_serial_port(name: &str) -> bool {
+    let com = name.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("com"))
+        && name[3..].starts_with(|c: char| c.is_ascii_digit());
+    name.starts_with("/dev/tty") || com
 }
 
 pub struct Options {
@@ -290,82 +416,134 @@ impl Options {
     }
 }
 
-type SharedStdin = Arc<Mutex<Option<ChildStdin>>>;
+/// Liaison avec spotread.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Link {
+    /// Derrière un pty via `script(1)` : touches brutes (Unix).
+    Pty,
+    /// Pipes et `ARGYLL_NOT_INTERACTIVE` : une touche est un caractère suivi
+    /// d'un retour à la ligne (seule voie sous Windows ; marche aussi sous
+    /// Linux avec Argyll 3.5.0, ce qui permet de la tester).
+    Pipe,
+}
 
-fn send_keys(stdin: &SharedStdin, keys: &[u8]) {
-    if let Ok(mut g) = stdin.lock() {
-        if let Some(s) = g.as_mut() {
-            let _ = s.write_all(keys).and_then(|_| s.flush());
+impl Link {
+    pub fn native() -> Self {
+        if cfg!(unix) { Link::Pty } else { Link::Pipe }
+    }
+}
+
+/// Écritures à faire pour envoyer `keys` : en mode ligne, une par touche,
+/// caractère et retour ensemble (exigence d'Argyll sous MSWin).
+fn key_writes(keys: &[u8], line_input: bool) -> Vec<Vec<u8>> {
+    if line_input {
+        keys.iter().map(|&k| vec![k, b'\n']).collect()
+    } else {
+        vec![keys.to_vec()]
+    }
+}
+
+/// Entrée de spotread, partagée entre les fils.
+#[derive(Clone)]
+struct Keys {
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    line_input: bool,
+}
+
+impl Keys {
+    fn send(&self, keys: &[u8]) {
+        if let Ok(mut g) = self.stdin.lock() {
+            if let Some(s) = g.as_mut() {
+                for w in key_writes(keys, self.line_input) {
+                    let _ = s.write_all(&w).and_then(|_| s.flush());
+                }
+            }
         }
     }
 }
 
+/// Sous Windows, ne pas ouvrir de console pour spotread.
+fn hide_console(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 pub struct Session {
     child: Child,
-    stdin: SharedStdin,
+    keys: Keys,
     stop: Arc<AtomicBool>,
     pub rx: Receiver<Event>,
 }
 
 impl Session {
-    pub fn start(
+    pub fn start(exe: &Path, opts: &Options, repaint: impl Fn() + Send + Sync + 'static) -> io::Result<Self> {
+        Self::start_with(exe, opts, Link::native(), repaint)
+    }
+
+    pub fn start_with(
         exe: &Path,
         opts: &Options,
+        link: Link,
         repaint: impl Fn() + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let args = opts.args();
-        let mut cmd = if cfg!(unix) {
+        let mut cmd = if link == Link::Pty {
             let quoted = format!("'{}'", exe.display().to_string().replace('\'', r"'\''"));
             let mut c = Command::new("script");
             c.arg("-qefc").arg(format!("{quoted} {}", args.join(" "))).arg("/dev/null");
             c
         } else {
             let mut c = Command::new(exe);
-            c.args(&args).env("ARGYLL_NOT_INTERACTIVE", "yes");
+            c.args(&args).env("ARGYLL_NOT_INTERACTIVE", "1");
             c
         };
-        let mut child = cmd
+        let mut child = hide_console(&mut cmd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
 
-        let stdin: SharedStdin = Arc::new(Mutex::new(child.stdin.take()));
+        let keys = Keys { stdin: Arc::new(Mutex::new(child.stdin.take())), line_input: link == Link::Pipe };
         let stop = Arc::new(AtomicBool::new(false));
         let calibrating = Arc::new(AtomicBool::new(false));
         let (tx, rx) = channel();
         let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(repaint);
 
-        // sortie principale (le pty fusionne stdout et stderr de spotread)
+        // sortie principale (en pty, stdout et stderr de spotread fusionnés)
         let stdout = child.stdout.take().expect("stdout");
         {
-            let (tx, stdin, cal, rp) = (tx.clone(), stdin.clone(), calibrating.clone(), repaint.clone());
-            thread::spawn(move || reader(stdout, tx, stdin, cal, rp, true));
+            let (tx, input, cal, rp) = (tx.clone(), keys.clone(), calibrating.clone(), repaint.clone());
+            thread::spawn(move || reader(stdout, tx, input, cal, rp, true));
         }
-        // erreurs propres à script(1)
+        // stderr : script(1) en pty, spotread en pipe
         let stderr = child.stderr.take().expect("stderr");
         {
-            let (tx, stdin, cal, rp) = (tx.clone(), stdin.clone(), calibrating.clone(), repaint.clone());
-            thread::spawn(move || reader(stderr, tx, stdin, cal, rp, false));
+            let (tx, input, cal, rp) = (tx.clone(), keys.clone(), calibrating.clone(), repaint.clone());
+            thread::spawn(move || reader(stderr, tx, input, cal, rp, false));
         }
         // relance de la vérification de molette pendant une calibration
         {
-            let (stdin, stop, cal) = (stdin.clone(), stop.clone(), calibrating.clone());
+            let (input, stop, cal) = (keys.clone(), stop.clone(), calibrating.clone());
             thread::spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
                     thread::sleep(Duration::from_millis(1500));
                     if cal.load(Ordering::Relaxed) {
-                        send_keys(&stdin, b" ");
+                        input.send(b" ");
                     }
                 }
             });
         }
-        Ok(Session { child, stdin, stop, rx })
+        Ok(Session { child, keys, stop, rx })
     }
 
     /// Déclenche une mesure (n'importe quelle touche hors q/k/h/r/s…).
     pub fn measure(&self) {
-        send_keys(&self.stdin, b"0");
+        self.keys.send(b"0");
     }
 }
 
@@ -374,9 +552,9 @@ impl Drop for Session {
         self.stop.store(true, Ordering::Relaxed);
         // au menu, un premier q répond « Spot read stopped at user request!
         // Hit Esc or Q to give up, any other key to retry » : il en faut deux
-        send_keys(&self.stdin, b"q");
+        self.keys.send(b"q");
         thread::sleep(Duration::from_millis(300));
-        send_keys(&self.stdin, b"q");
+        self.keys.send(b"q");
         let deadline = Instant::now() + Duration::from_millis(1500);
         while Instant::now() < deadline {
             if let Ok(Some(_)) = self.child.try_wait() {
@@ -392,18 +570,14 @@ impl Drop for Session {
 fn reader(
     mut src: impl Read,
     tx: Sender<Event>,
-    stdin: SharedStdin,
+    input: Keys,
     calibrating: Arc<AtomicBool>,
     repaint: Arc<dyn Fn() + Send + Sync>,
     main: bool,
 ) {
-    let mut parser = Parser::default();
-    let mut buf = Vec::new();
+    let mut stream = Stream::default();
     let mut chunk = [0u8; 4096];
-    let handle = |line: &[u8], parser: &mut Parser| {
-        let s = String::from_utf8_lossy(line);
-        let mut out = Vec::new();
-        let keys = parser.feed(&s, &mut out);
+    let handle = |keys: Vec<u8>, out: Vec<Event>| {
         for e in &out {
             if let Event::Calibrating(c) = e {
                 calibrating.store(*c, Ordering::Relaxed);
@@ -411,7 +585,7 @@ fn reader(
         }
         if !keys.is_empty() {
             thread::sleep(Duration::from_millis(300));
-            send_keys(&stdin, &keys);
+            input.send(&keys);
         }
         let any = !out.is_empty();
         for e in out {
@@ -425,17 +599,15 @@ fn reader(
         match src.read(&mut chunk) {
             Ok(0) | Err(_) => break,
             Ok(n) => {
-                buf.extend_from_slice(&chunk[..n]);
-                while let Some(p) = buf.iter().position(|&b| b == b'\n') {
-                    let line: Vec<u8> = buf.drain(..=p).collect();
-                    handle(&line, &mut parser);
-                }
+                let mut out = Vec::new();
+                let keys = stream.push(&chunk[..n], &mut out);
+                handle(keys, out);
             }
         }
     }
-    if !buf.is_empty() {
-        handle(&buf, &mut parser);
-    }
+    let mut out = Vec::new();
+    let keys = stream.finish(&mut out);
+    handle(keys, out);
     if main {
         let _ = tx.send(Event::Exited);
         repaint();
@@ -488,10 +660,21 @@ mod tests {
     #[test]
     #[ignore]
     fn live_probe() {
+        live(Link::Pty);
+    }
+
+    /// La voie Windows (pipes + ARGYLL_NOT_INTERACTIVE), sur la vraie sonde.
+    #[test]
+    #[ignore]
+    fn live_probe_pipe() {
+        live(Link::Pipe);
+    }
+
+    fn live(link: Link) {
         let exe = find_spotread().expect("spotread");
         let (port, name) = list_instruments(&exe).into_iter().next().expect("aucune sonde");
         eprintln!("instrument : {name}");
-        let s = Session::start(&exe, &Options { high_res: true, port: Some(port) }, || {}).unwrap();
+        let s = Session::start_with(&exe, &Options { high_res: true, port: Some(port) }, link, || {}).unwrap();
         let wait = |pred: &dyn Fn(&Event) -> bool| loop {
             match s.rx.recv_timeout(Duration::from_secs(60)).expect("délai dépassé") {
                 Event::Line(l) => eprintln!("| {l}"),
@@ -520,6 +703,67 @@ mod tests {
     3 = '/dev/ttyS1'\n\
  -t                   Use transmission measurement mode\n";
         assert_eq!(parse_instruments(usage), vec![(2, "usb:/bus8/dev9 (X-Rite ColorMunki)".to_string())]);
+    }
+
+    #[test]
+    fn instruments_skip_windows_com_ports() {
+        let usage = " -c listno            Set instrument port from the following list (default 1)\n\
+    1 = 'COM1'\n\
+    2 = 'usb:/bus0/dev3 (X-Rite ColorMunki)'\n\
+    3 = 'COM12'\n\
+    4 = 'Communicator 2000'\n\
+ -t                   Use transmission measurement mode\n";
+        let names: Vec<u32> = parse_instruments(usage).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, vec![2, 4]);
+    }
+
+    #[test]
+    fn line_input_sends_each_key_with_its_return() {
+        assert_eq!(key_writes(b"q", true), vec![b"q\n".to_vec()]);
+        assert_eq!(key_writes(b" q", true), vec![b" \n".to_vec(), b"q\n".to_vec()]);
+        assert_eq!(key_writes(b" q", false), vec![b" q".to_vec()]);
+    }
+
+    /// En ARGYLL_NOT_INTERACTIVE, l'invite de calibration arrive sans fin de
+    /// ligne : on y répond tout de suite, et une seule fois.
+    #[test]
+    fn unterminated_calibration_prompt_answered_once() {
+        let mut s = Stream::default();
+        let mut out = Vec::new();
+        assert_eq!(s.push(b"Set instrument sensor to calibration ", &mut out), b"");
+        assert_eq!(s.push(b"position, and then hit any key to continue,", &mut out), b" ");
+        assert!(out.contains(&Event::Calibrating(true)));
+        assert_eq!(s.push(b" ", &mut out), b"", "pas de deuxième réponse en attendant la fin de ligne");
+        assert_eq!(s.push(b"\n", &mut out), b"", "ni quand la ligne se termine");
+        // invite suivante (molette encore mal placée) : nouvelle réponse
+        assert_eq!(s.push(b"Set instrument sensor to calibration position, and then hit any key", &mut out), b" ");
+        assert_eq!(s.push(b"\nCalibration complete\n", &mut out), b"");
+        assert!(out.contains(&Event::Calibrating(false)));
+    }
+
+    /// La transcription réelle découpée en morceaux arbitraires donne la même
+    /// mesure qu'à la ligne près.
+    #[test]
+    fn stream_chunks_match_line_parsing() {
+        let mut s = Stream::default();
+        let mut out = Vec::new();
+        let mut keys = Vec::new();
+        for c in TRANSCRIPT.as_bytes().chunks(37) {
+            keys.extend(s.push(c, &mut out));
+        }
+        keys.extend(s.finish(&mut out));
+        assert!(keys.is_empty());
+        let ms = out.iter().filter(|e| matches!(e, Event::Measurement(_))).count();
+        assert_eq!(ms, 1);
+        assert_eq!(out.iter().filter(|e| **e == Event::Ready).count(), 2);
+    }
+
+    #[test]
+    fn displaycal_ini_and_argyll_versions() {
+        let ini = "[Default]\nargyll.version = 3.5.0\nargyll.dir = C:\\Tools\\Argyll_V3.5.0\\bin\n";
+        assert_eq!(ini_value(ini, "argyll.dir").as_deref(), Some("C:\\Tools\\Argyll_V3.5.0\\bin"));
+        assert_eq!(ini_value(ini, "absent"), None);
+        assert!(version_key("Argyll_V3.10.0") > version_key("Argyll_V3.5.0"));
     }
 
     #[test]

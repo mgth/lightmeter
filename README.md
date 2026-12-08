@@ -34,9 +34,12 @@ pic de 1, et soustraits l'un de l'autre (A − B).
 
 ## Prérequis
 
-- **ArgyllCMS**, avec `spotread` dans le `PATH` (ou désigné par la variable
-  `LIGHTMETER_SPOTREAD`) et les règles udev qui donnent accès à la sonde.
-  Testé avec Argyll 3.5.0.
+- **ArgyllCMS**, testé avec la version 3.5.0. `spotread` est cherché dans le
+  `PATH`, puis dans le dossier Argyll configuré dans DisplayCAL
+  (`argyll.dir`), puis sous Windows dans les dossiers `Argyll*` habituels
+  (`Program Files`, racine du disque, téléchargements de DisplayCAL). La
+  variable `LIGHTMETER_SPOTREAD` impose un chemin. Sous Linux, il faut les
+  règles udev d'Argyll ; sous Windows, son pilote USB (voir plus bas).
 - **Une sonde spectrale** avec mode ambiant : un colorimètre ne donne pas de
   spectre. Testé avec une **X-Rite ColorMunki Photo**, molette sur la
   position ambiant (diffuseur).
@@ -71,16 +74,44 @@ un lien suffit : `ln -s ~/.cargo/bin/lightmeter ~/.local/bin/lightmeter`. Sous W
 de ce fichier `.desktop`, associé par l'identifiant d'application `lightmeter` ;
 sous X11 et Windows, elle est intégrée au programme.
 
+## Windows
+
+Pas encore essayé sur une vraie machine Windows : le programme se compile, et
+la voie qu'il y emprunte pour piloter `spotread` (pipes et
+`ARGYLL_NOT_INTERACTIVE`) a été validée avec la sonde, mais sous Linux.
+
+```bash
+cargo build --release
+```
+
+ou, depuis Linux (MinGW requis) :
+
+```bash
+cargo build --release --target x86_64-pc-windows-gnu
+```
+
+Argyll a besoin de son propre pilote USB (libusb-win32) pour les sondes X-Rite
+comme la ColorMunki : voir « Installing the software on Microsoft Windows »
+dans la documentation d'ArgyllCMS. Le programme compilé en release n'ouvre pas
+de console, et `spotread` tourne sans fenêtre.
+
 ## Fonctionnement
 
 LightMeter garde ouverte une seule session
-`spotread -c <port> -N -a -s -H -Q 1931_2` derrière un pseudo-terminal et lit
-sa sortie ligne à ligne. Quelques particularités de `spotread` :
+`spotread -c <port> -N -a -s -H -Q 1931_2` et lit sa sortie ligne à ligne :
 
-- Argyll 3.5 refuse de tourner avec `ARGYLL_NOT_INTERACTIVE` : d'où le passage
-  par `script(1)`.
+- sous Unix, derrière un pseudo-terminal fourni par `script(1)`, avec des
+  touches brutes ;
+- sous Windows, par des pipes avec `ARGYLL_NOT_INTERACTIVE=1` : chaque touche
+  est alors un caractère suivi d'un retour, écrits ensemble, et les invites
+  arrivent sans fin de ligne. LightMeter répond donc aux invites de
+  calibration dès qu'elles apparaissent, sans attendre la fin de la ligne.
+
+Quelques particularités de `spotread` :
+
 - Sans sonde USB, `spotread` attend indéfiniment un instrument série sur
-  `/dev/ttyS0`. Le port est donc choisi d'après la liste de `spotread -?`.
+  `/dev/ttyS0` (ou `COM1`). Le port est donc choisi d'après la liste de
+  `spotread -?`, sans les ports série.
 - En mode ambiant, `-T` **masque** la CCT, l'IRC, le TLCI et TM-30, qui
   s'affichent par défaut.
 - Au menu, un premier `q` ne fait qu'interrompre : il en faut deux pour
@@ -89,7 +120,7 @@ sa sortie ligne à ligne. Quelques particularités de `spotread` :
 Les réponses automatiques aux demandes de calibration et aux messages de
 molette mal placée reprennent le code de LittleBigMouse ; elles n'ont pas
 encore été éprouvées sur la ColorMunki, que `-N` dispense de calibration au
-démarrage. Le chemin Windows existe dans le code mais n'a jamais été testé.
+démarrage.
 
 ## Capture d'écran
 
@@ -108,10 +139,11 @@ cargo test
 
 Le décodage est testé sur une sortie réelle de ColorMunki Photo
 (`testdata/colormunki-photo-ambient.log`). Avec la sonde branchée, un test de
-bout en bout pilote la vraie session :
+bout en bout pilote la vraie session, en pseudo-terminal (`live_probe`) et
+par pipes comme sous Windows (`live_probe_pipe`) :
 
 ```bash
-cargo test -- --ignored --nocapture live_probe
+cargo test -- --ignored --test-threads 1 --nocapture live_probe
 ```
 
 ## Licence
