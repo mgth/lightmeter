@@ -192,7 +192,7 @@ mod tests {
         for t in [2856.0, 4000.0, 6500.0] {
             let v: Vec<f64> = (0..=350).map(|i| planck(380.0 + i as f64, t)).collect();
             let c = cct_mccamy(xy(spectrum_xyz(380.0, 730.0, &v)).unwrap());
-            assert!((c - t).abs() / t < 0.03, "{t} → {c}");
+            assert!((c - t).abs() / t < 0.03, "{t} -> {c}");
         }
     }
 }

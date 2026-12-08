@@ -2,6 +2,7 @@
 //! ambiante. Portage Rust/egui de l'appli WPF de 2016.
 
 mod color;
+mod icons;
 mod reading;
 mod spotread;
 
@@ -79,7 +80,9 @@ struct App {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let spotread = spotread::find_spotread();
-        let simulate = std::env::args().any(|a| a == "--simulation") || spotread.is_none();
+        // LIGHTMETER_DEMO=n : n mesures simulées au démarrage (captures d'écran)
+        let demo: usize = std::env::var("LIGHTMETER_DEMO").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let simulate = std::env::args().any(|a| a == "--simulation") || spotread.is_none() || demo > 0;
         let mut app = App {
             readings: Vec::new(),
             selected: None,
@@ -104,6 +107,9 @@ impl App {
         for a in std::env::args().skip(1).filter(|a| !a.starts_with("--")) {
             app.open_file(PathBuf::from(a).as_path());
         }
+        for _ in 0..demo {
+            app.simulate();
+        }
         if app.source == Source::Probe {
             app.start_session(&cc.egui_ctx);
         }
@@ -119,7 +125,7 @@ impl App {
         let Some((port, name)) = instruments.into_iter().next() else {
             self.state = ProbeState::Stopped;
             self.queued_measure = false;
-            self.message = "Aucune sonde USB détectée par ArgyllCMS — branche-la puis ⟳".into();
+            self.message = "Aucune sonde USB détectée par ArgyllCMS — branche-la puis « Relancer »".into();
             return;
         };
         self.log(format!("Instrument : {name} (port {port})"));
@@ -344,7 +350,8 @@ impl App {
             ui.separator();
 
             let busy = self.source == Source::Probe && self.state == ProbeState::Measuring;
-            let btn = egui::Button::new(egui::RichText::new("⏺ Mesurer").strong()).min_size(vec2(100.0, 26.0));
+            let btn = egui::Button::new((icons::icon(icons::record), egui::RichText::new("Mesurer").strong()))
+                .min_size(vec2(100.0, 26.0));
             if ui.add_enabled(!busy, btn).on_hover_text("Espace").clicked() {
                 self.measure(&ctx);
             }
@@ -376,12 +383,16 @@ impl App {
                     ProbeState::Measuring => ("mesure…", Color32::from_rgb(0x3b, 0x82, 0xf6)),
                     ProbeState::Stopped => ("déconnectée", Color32::from_rgb(0xef, 0x44, 0x44)),
                 };
-                ui.label(egui::RichText::new(format!("● {txt}")).color(col));
+                // voyant dessiné : les polices egui n'ont pas de « ● »
+                let (dot, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                ui.painter().circle_filled(dot.center(), 4.5, col);
+                ui.label(egui::RichText::new(txt).color(col));
                 if matches!(self.state, ProbeState::Starting | ProbeState::Calibrating | ProbeState::Measuring) {
                     ui.spinner();
                 }
                 if matches!(self.state, ProbeState::Stopped | ProbeState::Ready | ProbeState::Off)
-                    && ui.small_button("⟳").on_hover_text("Relancer spotread").clicked()
+                    && ui.add(egui::Button::new((icons::icon(icons::refresh), "Relancer")).small())
+                        .on_hover_text("Relancer spotread").clicked()
                 {
                     self.start_session(&ctx);
                 }
@@ -446,7 +457,7 @@ impl App {
                             self.selected = Some(i);
                         }
                         resp.context_menu(|ui| {
-                            if ui.button("Supprimer").clicked() {
+                            if ui.add(egui::Button::new((icons::icon(icons::trash), "Supprimer"))).clicked() {
                                 remove = Some(i);
                                 ui.close();
                             }
@@ -552,7 +563,7 @@ impl App {
         if !r.extra.ri.is_empty() {
             ri_bars(ui, &r.extra.ri);
         }
-        if ui.button("🗑 Supprimer").clicked() {
+        if ui.add(egui::Button::new((icons::icon(icons::trash), "Supprimer"))).clicked() {
             self.remove(i);
         }
     }
@@ -787,6 +798,31 @@ fn ri_bars(ui: &mut egui::Ui, ri: &[f64]) {
     }
 }
 
+/// `LIGHTMETER_SCREENSHOT=fichier.png` : capture la fenêtre au 3e rendu
+/// (mise en page stabilisée) puis quitte.
+#[cfg(feature = "screenshot")]
+fn screenshot_when_settled(ctx: &egui::Context) {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static FRAMES: AtomicU32 = AtomicU32::new(0);
+    let Some(path) = std::env::var_os("LIGHTMETER_SCREENSHOT") else { return };
+    let n = FRAMES.fetch_add(1, Ordering::Relaxed);
+    if n < 3 {
+        ctx.request_repaint();
+    }
+    if n == 3 {
+        ctx.request_screenshot(move |img| {
+            let [w, h] = img.resolution();
+            let rgba: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
+            if let Err(e) = image::save_buffer(&path, &rgba, w as u32, h as u32, image::ColorType::Rgba8) {
+                eprintln!("capture impossible : {e}");
+                std::process::exit(1);
+            }
+            std::process::exit(0);
+        });
+        ctx.request_repaint();
+    }
+}
+
 fn nice_step(raw: f64) -> f64 {
     if raw <= 0.0 || !raw.is_finite() {
         return 1.0;
@@ -814,6 +850,8 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.pump();
         let ctx = ui.ctx().clone();
+        #[cfg(feature = "screenshot")]
+        screenshot_when_settled(&ctx);
         if ctx.input(|i| i.key_pressed(egui::Key::Space)) && !ctx.egui_wants_keyboard_input() {
             self.measure(&ctx);
         }
@@ -859,4 +897,39 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native("lightmeter", opts, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::epaint::text::{Fonts, TextOptions};
+    use egui::{FontDefinitions, FontFamily, FontId};
+
+    /// Tout caractère non ASCII du code (hors commentaires) doit exister dans
+    /// les polices egui embarquées : sinon il s'affiche en carré. egui 0.37
+    /// n'embarque plus les polices d'emojis par défaut.
+    #[test]
+    fn ui_text_has_glyphs() {
+        let mut fonts = Fonts::new(TextOptions::default(), FontDefinitions::default());
+        let mut view = fonts.with_pixels_per_point(1.0);
+        let font = FontId::new(14.0, FontFamily::Proportional);
+        let sources = [
+            ("main.rs", include_str!("main.rs")),
+            ("spotread.rs", include_str!("spotread.rs")),
+            ("reading.rs", include_str!("reading.rs")),
+            ("color.rs", include_str!("color.rs")),
+            ("icons.rs", include_str!("icons.rs")),
+        ];
+        let mut missing = Vec::new();
+        for (file, src) in sources {
+            for (n, line) in src.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                for c in code.chars().filter(|c| !c.is_ascii()) {
+                    if !view.has_glyph(&font, c) {
+                        missing.push(format!("{file}:{} U+{:04X} {c}", n + 1, c as u32));
+                    }
+                }
+            }
+        }
+        assert!(missing.is_empty(), "glyphes absents des polices egui :\n{}", missing.join("\n"));
+    }
 }

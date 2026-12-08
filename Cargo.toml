@@ -6,12 +6,18 @@ description = "Spectromètre de lumière ambiante : pilote une sonde ArgyllCMS (
 license = "GPL-3.0-or-later"
 
 [dependencies]
-eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
-egui = "0.37"
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui = "0.38"
 rfd = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+
+[features]
+# Capture d'écran (doc, vérification visuelle) :
+# LIGHTMETER_SCREENSHOT=capture.png LIGHTMETER_DEMO=3 cargo run --features screenshot
+screenshot = ["dep:image"]
 
 [profile.dev.package."*"]
 opt-level = 2

@@ -7,6 +7,8 @@ ses indices de qualité.
 
 Portage Rust/egui d'une application WPF écrite en 2016.
 
+![LightMeter, trois mesures simulées](docs/capture.png)
+
 ## Ce qui est mesuré
 
 Pour chaque mesure, LightMeter montre :
@@ -69,6 +71,15 @@ Les réponses automatiques aux demandes de calibration et aux messages de
 molette mal placée reprennent le code de LittleBigMouse ; elles n'ont pas
 encore été éprouvées sur la ColorMunki, que `-N` dispense de calibration au
 démarrage. Le chemin Windows existe dans le code mais n'a jamais été testé.
+
+## Capture d'écran
+
+L'option `screenshot` enregistre la fenêtre au troisième rendu puis quitte ;
+`LIGHTMETER_DEMO=n` crée n mesures simulées au démarrage :
+
+```bash
+LIGHTMETER_SCREENSHOT=capture.png LIGHTMETER_DEMO=3 cargo run --features screenshot
+```
 
 ## Tests
 
