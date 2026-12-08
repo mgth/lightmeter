@@ -1,6 +1,7 @@
 //! LightMeter : la sonde ArgyllCMS utilisée en spectromètre de lumière
 //! ambiante. Portage Rust/egui de l'appli WPF de 2016.
 
+mod cie1931;
 mod color;
 mod icons;
 mod reading;
@@ -683,13 +684,13 @@ impl App {
             weak,
         );
 
-        // bande spectrale sous l'axe
+        // bande de référence sous l'axe : spectre d'énergie égale, un point par nm
         let band = Rect::from_min_max(pos2(plot.left(), plot.bottom() + 2.0), pos2(plot.right(), plot.bottom() + 8.0));
         let mut mesh = egui::Mesh::default();
-        let n = 120;
+        let n = ((x1 - x0).round() as usize).clamp(2, 1000);
         for k in 0..=n {
             let wl = x0 + (x1 - x0) * k as f64 / n as f64;
-            let [r, g, b] = color::wavelength_rgb(wl);
+            let [r, g, b] = color::equal_energy_color(wl);
             let c = Color32::from_rgb(r, g, b);
             let x = fx(wl);
             mesh.colored_vertex(pos2(x, band.top()), c);
@@ -706,11 +707,19 @@ impl App {
         let base_v = 0.0f64.clamp(y0, y1);
         if let Some((sel, vals)) = series.iter().find(|(i, _)| Some(*i) == self.selected) {
             let r = &self.readings[*sel];
+            // clarté de chaque longueur d'onde : sa part de la luminance de
+            // cette lumière, ȳ(λ) × puissance, ramenée au maximum
+            let lum: Vec<f64> = vals
+                .iter()
+                .enumerate()
+                .map(|(k, v)| color::cmf(r.wavelength(k))[1] * v.abs())
+                .collect();
+            let lmax = lum.iter().cloned().fold(0.0, f64::max).max(f64::MIN_POSITIVE);
             let mut mesh = egui::Mesh::default();
             for (k, &v) in vals.iter().enumerate() {
                 let wl = r.wavelength(k);
-                let [cr, cg, cb] = color::wavelength_rgb(wl);
-                let c = Color32::from_rgba_unmultiplied(cr, cg, cb, 150);
+                let [cr, cg, cb] = color::spectral_color(wl, lum[k] / lmax);
+                let c = Color32::from_rgba_unmultiplied(cr, cg, cb, 225);
                 let x = fx(wl);
                 mesh.colored_vertex(pos2(x, fy(v)), c);
                 mesh.colored_vertex(pos2(x, fy(base_v)), c);

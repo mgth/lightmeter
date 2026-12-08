@@ -1,21 +1,22 @@
-//! Colorimétrie : fonctions colorimétriques CIE 1931 2° (approximation
-//! analytique de Wyman, Sloan & Shirley 2013), spectre → XYZ, CCT de McCamy,
-//! couleurs sRGB d'affichage et spectres synthétiques pour la simulation.
+//! Colorimétrie : fonctions colorimétriques CIE 1931 2° (table exacte au pas
+//! de 1 nm), spectre → XYZ, CCT de McCamy, couleurs d'affichage et spectres
+//! synthétiques pour la simulation.
 
-/// Gaussienne à deux demi-largeurs (σ1 à gauche du pic, σ2 à droite).
-fn g(l: f64, mu: f64, s1: f64, s2: f64) -> f64 {
-    let s = if l < mu { s1 } else { s2 };
-    let t = (l - mu) / s;
-    (-0.5 * t * t).exp()
-}
+use std::sync::OnceLock;
 
-/// x̄, ȳ, z̄ de l'observateur CIE 1931 2° à la longueur d'onde `l` (nm).
+use crate::cie1931::{FROM_NM, TO_NM, X_BAR, Y_BAR, Z_BAR};
+
+/// x̄, ȳ, z̄ de l'observateur CIE 1931 2° à la longueur d'onde `l` (nm),
+/// interpolés linéairement ; nuls hors de 360–830 nm.
 pub fn cmf(l: f64) -> [f64; 3] {
-    let x = 1.056 * g(l, 599.8, 37.9, 31.0) + 0.362 * g(l, 442.0, 16.0, 26.7)
-        - 0.065 * g(l, 501.1, 20.4, 26.2);
-    let y = 0.821 * g(l, 568.8, 46.9, 40.5) + 0.286 * g(l, 530.9, 16.3, 31.1);
-    let z = 1.217 * g(l, 437.0, 11.8, 36.0) + 0.681 * g(l, 459.0, 26.0, 13.8);
-    [x, y, z]
+    if !(FROM_NM..=TO_NM).contains(&l) {
+        return [0.0; 3];
+    }
+    let f = l - FROM_NM;
+    let i = (f.floor() as usize).min(X_BAR.len() - 2);
+    let t = f - i as f64;
+    let lerp = |a: &[f64; 471]| a[i] * (1.0 - t) + a[i + 1] * t;
+    [lerp(&X_BAR), lerp(&Y_BAR), lerp(&Z_BAR)]
 }
 
 /// Intègre un spectre échantillonné régulièrement de `from` à `to` (nm) contre
@@ -63,8 +64,13 @@ fn gamma(c: f64) -> f64 {
     if c <= 0.003_130_8 { 12.92 * c } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
 }
 
+fn to_u8(rgb: [f64; 3]) -> [u8; 3] {
+    rgb.map(|c| (gamma(c.clamp(0.0, 1.0)) * 255.0).round() as u8)
+}
+
 /// Couleur sRGB affichable d'un stimulus XYZ, ramenée dans le gamut
 /// (désaturation vers le blanc) et normalisée à sa composante maximale.
+/// Sert à la pastille de couleur des lumières, proches du blanc.
 pub fn display_rgb(xyz: [f64; 3]) -> [u8; 3] {
     let mut rgb = xyz_to_linear_srgb(xyz);
     let min = rgb.iter().cloned().fold(f64::INFINITY, f64::min);
@@ -77,22 +83,117 @@ pub fn display_rgb(xyz: [f64; 3]) -> [u8; 3] {
     if max <= 0.0 {
         return [0, 0, 0];
     }
-    rgb.map(|c| (gamma(c / max) * 255.0).round().clamp(0.0, 255.0) as u8)
+    to_u8(rgb.map(|c| c / max))
 }
 
-/// Couleur d'une raie monochromatique, atténuée vers le noir aux bords du
-/// visible pour que le dégradé du graphe reste lisible.
-pub fn wavelength_rgb(l: f64) -> [u8; 3] {
-    let c = cmf(l);
-    let rgb = display_rgb(c);
-    let fade = if l < 420.0 {
-        ((l - 370.0) / 50.0).clamp(0.15, 1.0)
-    } else if l > 680.0 {
-        ((740.0 - l) / 60.0).clamp(0.15, 1.0)
-    } else {
-        1.0
-    };
-    rgb.map(|v| (v as f64 * fade) as u8)
+// --- couleurs spectrales -----------------------------------------------------
+//
+// Une raie monochromatique est hors du gamut sRGB. L'appli de 2016 la
+// projetait vers le blanc D65 jusqu'au bord du gamut : la longueur d'onde
+// dominante est conservée, mais pas la teinte perçue (jusqu'à 27° d'écart
+// en OKLab vers 480 nm, rouges tirant au cramoisi). Ici on garde la teinte
+// OKLab de la vraie raie, on prend la couleur sRGB la plus saturée de cette
+// teinte, et sa clarté suit la luminance réelle (ȳ × puissance).
+
+/// OKLab (L, a, b) depuis du sRGB linéaire, valeurs hors gamut comprises.
+fn oklab(rgb: [f64; 3]) -> [f64; 3] {
+    let [r, g, b] = rgb;
+    let l = 0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b;
+    let m = 0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b;
+    let s = 0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b;
+    let (l, m, s) = (l.cbrt(), m.cbrt(), s.cbrt());
+    [
+        0.210_454_255_3 * l + 0.793_617_785_0 * m - 0.004_072_046_8 * s,
+        1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s,
+        0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s,
+    ]
+}
+
+/// sRGB linéaire depuis OKLab.
+fn oklab_to_linear(lab: [f64; 3]) -> [f64; 3] {
+    let [ll, a, b] = lab;
+    let l = (ll + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
+    let m = (ll - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
+    let s = (ll - 0.089_484_177_5 * a - 1.291_485_548_0 * b).powi(3);
+    [
+        4.076_741_662_1 * l - 3.307_711_591_3 * m + 0.230_969_929_2 * s,
+        -1.268_438_004_6 * l + 2.609_757_401_1 * m - 0.341_319_396_5 * s,
+        -0.004_196_086_3 * l - 0.703_418_614_7 * m + 1.707_614_701_0 * s,
+    ]
+}
+
+fn in_gamut(rgb: [f64; 3]) -> bool {
+    rgb.iter().all(|c| (-1e-9..=1.0 + 1e-9).contains(c))
+}
+
+/// Chroma maximale dans le gamut sRGB à clarté `l` et teinte (cos h, sin h).
+fn max_chroma(l: f64, h: [f64; 2]) -> f64 {
+    let (mut lo, mut hi) = (0.0, 0.5);
+    for _ in 0..28 {
+        let c = 0.5 * (lo + hi);
+        if in_gamut(oklab_to_linear([l, c * h[0], c * h[1]])) { lo = c } else { hi = c }
+    }
+    lo
+}
+
+/// Par nanomètre entier : teinte OKLab de la raie (cos h, sin h) et clarté du
+/// « cusp », le point le plus saturé du gamut sRGB à cette teinte.
+fn hue_table() -> &'static [([f64; 2], f64)] {
+    static TABLE: OnceLock<Vec<([f64; 2], f64)>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        (FROM_NM as usize..=TO_NM as usize)
+            .map(|nm| {
+                let lab = oklab(xyz_to_linear_srgb(cmf(nm as f64)));
+                let n = lab[1].hypot(lab[2]).max(1e-12);
+                let h = [lab[1] / n, lab[2] / n];
+                // la chroma maximale est unimodale en L : recherche ternaire
+                let (mut a, mut b) = (0.0, 1.0);
+                for _ in 0..50 {
+                    let (m1, m2) = (a + (b - a) / 3.0, b - (b - a) / 3.0);
+                    if max_chroma(m1, h) < max_chroma(m2, h) { a = m1 } else { b = m2 }
+                }
+                (h, 0.5 * (a + b))
+            })
+            .collect()
+    })
+}
+
+/// Teinte OKLab (degrés) de la raie monochromatique `l`.
+#[cfg(test)]
+pub fn spectral_hue(l: f64) -> f64 {
+    let lab = oklab(xyz_to_linear_srgb(cmf(l)));
+    lab[2].atan2(lab[1]).to_degrees().rem_euclid(360.0)
+}
+
+/// Teinte OKLab (degrés) d'une couleur sRGB 8 bits.
+#[cfg(test)]
+pub fn rgb_hue(c: [u8; 3]) -> f64 {
+    let lin = c.map(|v| {
+        let v = v as f64 / 255.0;
+        if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    });
+    let lab = oklab(lin);
+    lab[2].atan2(lab[1]).to_degrees().rem_euclid(360.0)
+}
+
+/// Couleur d'affichage de la longueur d'onde `l` : teinte perçue de la raie,
+/// saturation maximale en sRGB, et clarté donnée par `luminance`, la
+/// luminance relative (0–1) de cette longueur d'onde dans la lumière montrée
+/// (ȳ(λ) × puissance, ramenée au maximum du spectre).
+pub fn spectral_color(l: f64, luminance: f64) -> [u8; 3] {
+    let table = hue_table();
+    let i = (l.round().clamp(FROM_NM, TO_NM) - FROM_NM) as usize;
+    let (h, l_cusp) = table[i];
+    // clarté perçue ~ racine cubique de la luminance, plafonnée au cusp pour
+    // garder la couleur la plus saturée au lieu de tirer vers le blanc
+    let lightness = luminance.max(0.0).cbrt().min(l_cusp);
+    let c = max_chroma(lightness, h);
+    to_u8(oklab_to_linear([lightness, c * h[0], c * h[1]]))
+}
+
+/// Couleur d'un spectre d'énergie égale : la bande de référence sous l'axe.
+pub fn equal_energy_color(l: f64) -> [u8; 3] {
+    spectral_color(l, cmf(l)[1])
 }
 
 /// Luminance spectrale relative d'un corps noir (loi de Planck), λ en nm.
@@ -185,6 +286,47 @@ mod tests {
     fn mccamy_on_d65() {
         let t = cct_mccamy([0.3127, 0.3290]);
         assert!((t - 6504.0).abs() < 30.0, "{t}");
+    }
+
+    #[test]
+    fn table_matches_published_cie_values() {
+        assert_eq!(cmf(555.0)[1], 1.0);
+        assert!((cmf(600.0)[0] - 1.0622).abs() < 1e-4);
+        assert!((cmf(450.0)[2] - 1.77211).abs() < 1e-5);
+        assert_eq!(cmf(300.0), [0.0; 3]);
+    }
+
+    /// La couleur affichée garde la teinte perçue de la raie (OKLab), là où
+    /// la projection vers le blanc de l'original s'écartait jusqu'à 27°.
+    #[test]
+    fn spectral_colors_keep_perceived_hue() {
+        for nm in (400..=700).step_by(5) {
+            let l = nm as f64;
+            let c = spectral_color(l, 0.5);
+            let d = (rgb_hue(c) - spectral_hue(l) + 540.0) % 360.0 - 180.0;
+            assert!(d.abs() < 2.0, "{nm} nm : {c:?}, écart de teinte {d:.1}°");
+        }
+    }
+
+    /// Bords du visible : violet à gauche, rouge à droite (l'approximation de
+    /// Wyman donnait du bleu ciel à 380 nm et du vert à 730 nm).
+    #[test]
+    fn spectrum_ends_are_violet_and_red() {
+        let [r, g, b] = spectral_color(380.0, 0.5);
+        assert!(b > g && r > g, "380 nm : {:?}", [r, g, b]);
+        for nm in [680.0, 700.0, 730.0] {
+            let [r, g, b] = spectral_color(nm, 0.5);
+            assert!(r > 2 * g.max(b), "{nm} nm : {:?}", [r, g, b]);
+        }
+    }
+
+    /// Clarté physique : à énergie égale, 555 nm est plus clair que 450 et 700.
+    #[test]
+    fn equal_energy_brightness_follows_luminous_efficiency() {
+        let sum = |c: [u8; 3]| c.iter().map(|&v| v as u32).sum::<u32>();
+        let mid = sum(equal_energy_color(555.0));
+        assert!(mid > sum(equal_energy_color(450.0)));
+        assert!(mid > sum(equal_energy_color(700.0)));
     }
 
     #[test]

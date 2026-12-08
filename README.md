@@ -23,7 +23,12 @@ Pour chaque mesure, LightMeter montre :
 - la chromaticité x, y et la couleur apparente de la lumière.
 
 Le graphe superpose les mesures, remplit celle qui est sélectionnée avec les
-couleurs du spectre et lit les valeurs sous le curseur. Les spectres peuvent
+couleurs du spectre et lit les valeurs sous le curseur. Chaque longueur d'onde
+y garde la teinte perçue de la raie correspondante (table CIE 1931 2°,
+teinte OKLab, couleur sRGB la plus saturée de cette teinte), et sa clarté suit
+sa part réelle de la luminance, ȳ(λ) × puissance : une raie bleue intense
+reste sombre, comme à l'œil. La bande sous l'axe montre un spectre d'énergie
+égale. Les spectres peuvent
 être affichés en valeurs absolues, divisés par l'éclairement ou ramenés à un
 pic de 1, et soustraits l'un de l'autre (A − B).
 
