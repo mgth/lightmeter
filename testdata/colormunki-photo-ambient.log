@@ -1,0 +1,34 @@
+
+Place instrument on spot to be measured,
+and hit [A-Z] to read white and setup FWA compensation (keyed to letter)
+[a-z] to read and make FWA compensated reading from keyed reference
+'r' to set reference, 's' to save spectrum,
+'f' to report cal. refresh rate, 'F' to measure refresh rate
+'h' to toggle high res., 'k' to do a calibration
+Hit ESC or Q to exit, instrument switch or any other key to take a reading: 0
+Spectrum from 380.000 to 730.000 nm in 106 steps
+8.11914, 8.11914, 8.11914, 8.11914, 8.11914, 8.11914, 8.11921, 9.34285, 9.28535, 9.01796, 9.07006, 9.19531, 9.10123, 8.79464, 8.58709, 8.78608, 9.38786, 10.0011, 10.7497, 11.7383, 12.472, 12.5496, 12.2011, 12.0784, 12.3172, 12.4201, 12.225, 11.9999, 12.0268, 12.2831, 12.5301, 12.5185, 12.4964, 12.7099, 12.981, 13.0161, 12.87, 12.7673, 12.7501, 12.5269, 12.0191, 11.588, 11.5531, 11.7265, 11.8412, 11.8791, 11.8642, 11.8125, 11.8131, 11.907, 12.0679, 12.1663, 12.1793, 12.032, 11.8143, 11.6276, 11.5068, 11.4311, 11.3635, 11.2646, 11.1284, 10.9296, 10.5343, 10.1489, 9.97051, 9.99205, 10.0723, 10.1411, 10.1289, 10.0093, 9.89152, 9.80054, 9.71828, 9.56752, 9.40369, 9.38434, 9.51446, 9.66726, 9.71472, 9.63209, 9.4565, 9.24813, 9.04438, 8.93871, 9.02979, 9.12757, 9.11245, 9.04912, 8.9487, 8.80614, 8.53537, 8.00064, 7.32794, 7.04878, 7.24267, 7.4759, 7.59511, 7.69652, 7.81955, 7.81394, 7.51393, 6.94316, 6.5312, 6.47423, 6.54577, 6.77511
+Peak value 13.016124 at (aprox.) 496.7 nm
+
+ Result is XYZ: 770.652193 824.920752 828.907861, D50 Lab: 218.384416 -10.584613 -27.471644
+ Ambient = 824.9 Lux, CCT = 6174K (Duv 0.0064)
+ Suggested EV @ ISO100 for 824.9 Lux incident light = 8.4
+ Closest Planckian temperature = 5906K (DE2K 8.0)
+ Closest Daylight temperature  = 6042K (DE2K 4.3)
+ Color Rendering Index (Ra) = 97.2 [ R9 = 87.8 ]
+  R1  = 96.0  R2  = 98.1  R3  = 98.5  R4  = 96.0  R5  = 96.7  R6  = 97.9  R7  = 98.6
+  R8  = 95.6  R9  = 87.8  R10 = 96.9  R11 = 95.6  R12 = 97.3  R13 = 96.3  R14 = 98.9
+ Television Lighting Consistency Index 2012 (Qa) = 99.9
+ IES TM-30-15 Rf = 97.96 Rg = 98.34 CCT = 6174 Duv = 0.003073
+
+Place instrument on spot to be measured,
+and hit [A-Z] to read white and setup FWA compensation (keyed to letter)
+[a-z] to read and make FWA compensated reading from keyed reference
+'r' to set reference, 's' to save spectrum,
+'f' to report cal. refresh rate, 'F' to measure refresh rate
+'h' to toggle high res., 'k' to do a calibration
+Hit ESC or Q to exit, instrument switch or any other key to take a reading: q
+
+
+Spot read stopped at user request!
+Hit Esc or Q to give up, any other key to retry:
