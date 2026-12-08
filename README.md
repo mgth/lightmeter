@@ -1,0 +1,89 @@
+# LightMeter
+
+Spectromètre de lumière ambiante : LightMeter pilote une sonde de
+calibration supportée par [ArgyllCMS](https://www.argyllcms.com/) en mode
+ambiant et affiche le spectre de la lumière mesurée, avec son éclairement et
+ses indices de qualité.
+
+Portage Rust/egui d'une application WPF écrite en 2016.
+
+## Ce qui est mesuré
+
+Pour chaque mesure, LightMeter montre :
+
+- le **spectre** en mW/(m²·nm), de 380 à 730 nm (106 points en haute
+  résolution, 36 sinon) ;
+- l'**éclairement** en lux et l'indice de lumination (IL) suggéré à ISO 100 ;
+- la **température de couleur** (CCT), le Duv et les températures planckienne
+  et lumière du jour les plus proches ;
+- l'**indice de rendu des couleurs** Ra, R9 et les indices R1 à R14 ;
+- le **TLCI** et les indices **IES TM-30-15** Rf et Rg ;
+- la chromaticité x, y et la couleur apparente de la lumière.
+
+Le graphe superpose les mesures, remplit celle qui est sélectionnée avec les
+couleurs du spectre et lit les valeurs sous le curseur. Les spectres peuvent
+être affichés en valeurs absolues, divisés par l'éclairement ou ramenés à un
+pic de 1, et soustraits l'un de l'autre (A − B).
+
+## Prérequis
+
+- **ArgyllCMS**, avec `spotread` dans le `PATH` (ou désigné par la variable
+  `LIGHTMETER_SPOTREAD`) et les règles udev qui donnent accès à la sonde.
+  Testé avec Argyll 3.5.0.
+- **Une sonde spectrale** avec mode ambiant : un colorimètre ne donne pas de
+  spectre. Testé avec une **X-Rite ColorMunki Photo**, molette sur la
+  position ambiant (diffuseur).
+- Linux : `script` (util-linux), qui fournit le pseudo-terminal dont
+  `spotread` a besoin.
+
+Sans `spotread`, ou avec `--simulation`, l'appli démarre en **mode
+simulation** : elle génère des spectres d'halogène, de lumière du jour, de LED
+et de tube fluorescent, utiles pour essayer l'interface sans sonde.
+
+## Utilisation
+
+```bash
+cargo run --release
+```
+
+Cliquer sur **Mesurer** ou appuyer sur Espace. Les mesures s'enregistrent au
+format JSON (`.lightmeter`) et s'exportent en CSV, une colonne par mesure. Un
+fichier `.lightmeter` passé en argument est ouvert au démarrage.
+
+## Fonctionnement
+
+LightMeter garde ouverte une seule session
+`spotread -c <port> -N -a -s -H -Q 1931_2` derrière un pseudo-terminal et lit
+sa sortie ligne à ligne. Quelques particularités de `spotread` :
+
+- Argyll 3.5 refuse de tourner avec `ARGYLL_NOT_INTERACTIVE` : d'où le passage
+  par `script(1)`.
+- Sans sonde USB, `spotread` attend indéfiniment un instrument série sur
+  `/dev/ttyS0`. Le port est donc choisi d'après la liste de `spotread -?`.
+- En mode ambiant, `-T` **masque** la CCT, l'IRC, le TLCI et TM-30, qui
+  s'affichent par défaut.
+- Au menu, un premier `q` ne fait qu'interrompre : il en faut deux pour
+  quitter.
+
+Les réponses automatiques aux demandes de calibration et aux messages de
+molette mal placée reprennent le code de LittleBigMouse ; elles n'ont pas
+encore été éprouvées sur la ColorMunki, que `-N` dispense de calibration au
+démarrage. Le chemin Windows existe dans le code mais n'a jamais été testé.
+
+## Tests
+
+```bash
+cargo test
+```
+
+Le décodage est testé sur une sortie réelle de ColorMunki Photo
+(`testdata/colormunki-photo-ambient.log`). Avec la sonde branchée, un test de
+bout en bout pilote la vraie session :
+
+```bash
+cargo test -- --ignored --nocapture live_probe
+```
+
+## Licence
+
+GPL-3.0-or-later : voir [LICENSE](LICENSE).
