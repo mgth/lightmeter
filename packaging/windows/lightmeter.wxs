@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Installeur MSI de LightMeter (syntaxe WiX 3).
+  Construit depuis Linux par packaging/windows/build-msi.sh (wixl, msitools) ;
+  compatible avec candle/light sous Windows.
+  Variables : Version (x.y.z), Exe (chemin de lightmeter.exe), Root (racine du dépôt).
+
+  UpgradeCode ne doit jamais changer : c'est lui qui permet à une nouvelle
+  version de remplacer l'ancienne. Les GUID des composants restent fixes
+  tant que leur contenu garde le même chemin.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="LightMeter"
+           Version="$(var.Version)"
+           Manufacturer="Mathieu GRENET"
+           UpgradeCode="6b32c00d-fc21-4787-b893-e8ebc27e2110"
+           Language="1036"
+           Codepage="1252">
+
+    <Package InstallerVersion="500"
+             Compressed="yes"
+             Languages="1036"
+             InstallScope="perMachine"
+             Description="LightMeter, spectromètre de lumière ambiante (ArgyllCMS)"
+             Comments="GPL-3.0-or-later — https://github.com/mgth/lightmeter" />
+
+    <MajorUpgrade DowngradeErrorMessage="Une version plus récente de LightMeter est déjà installée." />
+    <Media Id="1" Cabinet="lightmeter.cab" EmbedCab="yes" />
+
+    <!-- Ajout/suppression de programmes -->
+    <Icon Id="lightmeter.ico" SourceFile="$(var.Root)/assets/lightmeter.ico" />
+    <Property Id="ARPPRODUCTICON" Value="lightmeter.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/mgth/lightmeter" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/mgth/lightmeter#readme" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="LightMeter">
+
+          <Component Id="MainExecutable" Guid="8f448dba-a240-4a41-a0e3-e54c7e34c754" Win64="yes">
+            <File Id="LightMeterExe" Name="lightmeter.exe" Source="$(var.Exe)" KeyPath="yes">
+              <Shortcut Id="StartMenuShortcut"
+                        Directory="ProgramMenuFolder"
+                        Name="LightMeter"
+                        Description="Spectre de la lumière ambiante"
+                        WorkingDirectory="INSTALLDIR" />
+            </File>
+          </Component>
+
+          <Component Id="LicenseFile" Guid="e5ae2f0a-13a5-4093-896b-35d2ce375b64" Win64="yes">
+            <File Id="LicenseTxt" Name="LICENSE.txt" Source="$(var.Root)/LICENSE" KeyPath="yes" />
+          </Component>
+
+          <!-- Fichiers de mesures .lightmeter : ouverture par double-clic -->
+          <Component Id="FileAssociation" Guid="d17987a4-7b4c-43fa-bcd0-85ced2dc3130" Win64="yes">
+            <RegistryValue Root="HKLM" Key="Software\Classes\.lightmeter"
+                           Type="string" Value="LightMeter.Mesures" KeyPath="yes" />
+            <RegistryValue Root="HKLM" Key="Software\Classes\LightMeter.Mesures"
+                           Type="string" Value="Mesures LightMeter" />
+            <RegistryValue Root="HKLM" Key="Software\Classes\LightMeter.Mesures\DefaultIcon"
+                           Type="string" Value="&quot;[INSTALLDIR]lightmeter.exe&quot;,0" />
+            <RegistryValue Root="HKLM" Key="Software\Classes\LightMeter.Mesures\shell\open\command"
+                           Type="string" Value="&quot;[INSTALLDIR]lightmeter.exe&quot; &quot;%1&quot;" />
+          </Component>
+
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+
+    <Feature Id="Complete" Title="LightMeter" Level="1">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="LicenseFile" />
+      <ComponentRef Id="FileAssociation" />
+    </Feature>
+  </Product>
+</Wix>

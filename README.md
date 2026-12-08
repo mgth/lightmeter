@@ -76,24 +76,41 @@ sous X11 et Windows, elle est intégrée au programme.
 
 ## Windows
 
-Pas encore essayé sur une vraie machine Windows : le programme se compile, et
-la voie qu'il y emprunte pour piloter `spotread` (pipes et
-`ARGYLL_NOT_INTERACTIVE`) a été validée avec la sonde, mais sous Linux.
+Pas encore essayé sur une vraie machine Windows : le programme se compile,
+son installeur a été éprouvé sous Wine, et la voie qu'il emprunte pour piloter
+`spotread` (pipes et `ARGYLL_NOT_INTERACTIVE`) a été validée avec la sonde,
+mais sous Linux.
+
+### Installeur
+
+L'installeur MSI se construit depuis Linux, avec la cible Rust
+`x86_64-pc-windows-gnu`, MinGW-w64 et msitools (`wixl`) :
 
 ```bash
-cargo build --release
+packaging/windows/build-msi.sh
 ```
 
-ou, depuis Linux (MinGW requis) :
+Il produit `target/wix/lightmeter-<version>-x86_64.msi`, qui installe
+LightMeter dans `Program Files`, ajoute un raccourci au menu Démarrer,
+associe les fichiers `.lightmeter` et s'enregistre dans « Ajout/suppression
+de programmes » ; une nouvelle version remplace l'ancienne. La source,
+`packaging/windows/lightmeter.wxs`, suit la syntaxe WiX 3 et se construit
+aussi avec WiX sous Windows. L'installation demande les droits
+d'administrateur.
 
-```bash
-cargo build --release --target x86_64-pc-windows-gnu
-```
+L'exécutable seul se construit avec `cargo build --release` sous Windows, ou
+`cargo build --release --target x86_64-pc-windows-gnu` depuis Linux. Il ne
+dépend que de DLL système (UCRT, présente depuis Windows 10) et embarque son
+icône ; en release, il n'ouvre pas de console, et `spotread` tourne sans
+fenêtre.
 
-Argyll a besoin de son propre pilote USB (libusb-win32) pour les sondes X-Rite
-comme la ColorMunki : voir « Installing the software on Microsoft Windows »
-dans la documentation d'ArgyllCMS. Le programme compilé en release n'ouvre pas
-de console, et `spotread` tourne sans fenêtre.
+### ArgyllCMS
+
+L'installeur n'inclut pas ArgyllCMS : il faut l'installer à part, par
+exemple dans `C:\Program Files\Argyll_V3.5.0`, où LightMeter le trouve, ou via
+DisplayCAL. Argyll a aussi besoin de son propre pilote USB (libusb-win32)
+pour les sondes X-Rite comme la ColorMunki : voir « Installing the software
+on Microsoft Windows » dans la documentation d'ArgyllCMS.
 
 ## Fonctionnement
 
