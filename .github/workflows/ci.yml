@@ -1,0 +1,119 @@
+# Tests sous Linux, puis installeur Windows (MSI) construit depuis Linux comme
+# en local (packaging/windows/build-msi.sh : MinGW et wixl), puis installé et
+# désinstallé sur un vrai Windows. Le MSI et sa somme SHA-512 restent en
+# artefact ; un tag de version (v*) les joint aussi à la release GitHub.
+name: CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Les tests live_probe* (sonde réelle) sont ignorés par défaut.
+      - name: Tests
+        run: cargo test --locked
+
+  msi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-gnu
+
+      # gcc pour l'édition de liens, windres pour l'icône, wixl pour le MSI
+      # (paquet à part sous Ubuntu), msitools pour l'inspecter.
+      - name: MinGW-w64 et msitools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 msitools wixl
+
+      - name: Installeur
+        run: |
+          msi=$(packaging/windows/build-msi.sh | tail -n 1)
+          cd "$(dirname "$msi")"
+          sha512sum "$(basename "$msi")" > "$(basename "$msi").sha512"
+          cat "$(basename "$msi").sha512"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lightmeter-msi
+          path: |
+            target/wix/lightmeter-*.msi
+            target/wix/lightmeter-*.msi.sha512
+          if-no-files-found: error
+
+  # Installation et désinstallation silencieuses sur un vrai Windows : fichiers,
+  # raccourci du menu Démarrer, association .lightmeter, puis plus rien.
+  msi-install:
+    needs: msi
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: lightmeter-msi
+
+      - name: Installation
+        run: |
+          $msi = (Get-Item lightmeter-*.msi).FullName
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait -PassThru
+          if ($p.ExitCode) { Get-Content install.log -Tail 60; exit $p.ExitCode }
+          $dir = "$env:ProgramFiles\LightMeter"
+          $lnk = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\LightMeter.lnk"
+          foreach ($f in "$dir\lightmeter.exe", "$dir\LICENSE.txt", $lnk) {
+            if (-not (Test-Path $f)) { throw "absent après installation : $f" }
+          }
+          $assoc = (Get-ItemProperty 'HKLM:\Software\Classes\.lightmeter').'(default)'
+          if ($assoc -ne 'LightMeter.Mesures') { throw "association .lightmeter : '$assoc'" }
+          $cmd = (Get-ItemProperty 'HKLM:\Software\Classes\LightMeter.Mesures\shell\open\command').'(default)'
+          if ($cmd -ne "`"$dir\lightmeter.exe`" `"%1`"") { throw "commande d'ouverture : $cmd" }
+          $entry = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+            Where-Object DisplayName -eq 'LightMeter'
+          if (-not $entry) { throw "absent d'Ajout/suppression de programmes" }
+          "LightMeter $($entry.DisplayVersion) installé dans $dir"
+          (Get-Item "$dir\lightmeter.exe").VersionInfo | Format-List ProductName, FileDescription, ProductVersion
+
+      - name: Désinstallation
+        run: |
+          $msi = (Get-Item lightmeter-*.msi).FullName
+          $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn /l*v uninstall.log" -Wait -PassThru
+          if ($p.ExitCode) { Get-Content uninstall.log -Tail 60; exit $p.ExitCode }
+          if (Test-Path "$env:ProgramFiles\LightMeter") { throw "dossier encore présent" }
+          if (Test-Path 'HKLM:\Software\Classes\.lightmeter') { throw "association encore présente" }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, msi, msi-install]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: lightmeter-msi
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            lightmeter-*.msi
+            lightmeter-*.msi.sha512

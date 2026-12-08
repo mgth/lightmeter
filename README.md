@@ -98,6 +98,12 @@ de programmes » ; une nouvelle version remplace l'ancienne. La source,
 aussi avec WiX sous Windows. L'installation demande les droits
 d'administrateur.
 
+La CI GitHub (`.github/workflows/ci.yml`) lance les tests, construit le MSI
+de la même façon sous Ubuntu, puis l'installe et le désinstalle sur un
+Windows, en vérifiant fichiers, raccourci, association et entrée de
+désinstallation. Le MSI et sa somme SHA-512 sont gardés en artefact ; un tag
+`v*` les joint à la release GitHub.
+
 L'exécutable seul se construit avec `cargo build --release` sous Windows, ou
 `cargo build --release --target x86_64-pc-windows-gnu` depuis Linux. Il ne
 dépend que de DLL système (UCRT, présente depuis Windows 10) et embarque son
