@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=LightMeter
+GenericName=Spectromètre de lumière ambiante
+Comment=Mesure le spectre, l'éclairement et l'IRC de la lumière avec une sonde ArgyllCMS
+Exec=lightmeter %f
+Icon=lightmeter
+Terminal=false
+Categories=Science;Physics;
+Keywords=spectre;spectromètre;lux;CCT;IRC;colorimètre;ArgyllCMS;spotread;
+StartupWMClass=lightmeter

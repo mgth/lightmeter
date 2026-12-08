@@ -57,6 +57,20 @@ Cliquer sur **Mesurer** ou appuyer sur Espace. Les mesures s'enregistrent au
 format JSON (`.lightmeter`) et s'exportent en CSV, une colonne par mesure. Un
 fichier `.lightmeter` passé en argument est ouvert au démarrage.
 
+## Installation sous Linux
+
+```bash
+cargo install --path .
+install -Dm644 assets/lightmeter.svg ~/.local/share/icons/hicolor/scalable/apps/lightmeter.svg
+install -Dm644 assets/lightmeter.desktop ~/.local/share/applications/lightmeter.desktop
+```
+
+L'appli apparaît alors dans le menu. L'entrée lance `lightmeter` par le PATH de
+la session graphique, qui n'inclut pas toujours `~/.cargo/bin` ; dans ce cas,
+un lien suffit : `ln -s ~/.cargo/bin/lightmeter ~/.local/bin/lightmeter`. Sous Wayland, l'icône de la fenêtre vient
+de ce fichier `.desktop`, associé par l'identifiant d'application `lightmeter` ;
+sous X11 et Windows, elle est intégrée au programme.
+
 ## Fonctionnement
 
 LightMeter garde ouverte une seule session

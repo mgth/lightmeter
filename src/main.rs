@@ -897,14 +897,25 @@ impl eframe::App for App {
     }
 }
 
+/// Identifiant d'application : sous Wayland, l'icône de la fenêtre vient du
+/// fichier `lightmeter.desktop` de même nom (voir assets/), pas de `with_icon`.
+const APP_ID: &str = "lightmeter";
+
+/// Icône pour X11 et Windows, rendue depuis assets/lightmeter.svg :
+/// `rsvg-convert -w 256 -h 256 assets/lightmeter.svg -o assets/lightmeter-256.png`
+const ICON_PNG: &[u8] = include_bytes!("../assets/lightmeter-256.png");
+
 fn main() -> eframe::Result {
-    let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1200.0, 720.0])
-            .with_min_inner_size([800.0, 480.0])
-            .with_title("LightMeter — spectre de la lumière ambiante"),
-        ..Default::default()
-    };
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1200.0, 720.0])
+        .with_min_inner_size([800.0, 480.0])
+        .with_title("LightMeter — spectre de la lumière ambiante")
+        .with_app_id(APP_ID);
+    match eframe::icon_data::from_png_bytes(ICON_PNG) {
+        Ok(icon) => viewport = viewport.with_icon(std::sync::Arc::new(icon)),
+        Err(e) => eprintln!("icône illisible : {e}"),
+    }
+    let opts = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native("lightmeter", opts, Box::new(|cc| Ok(Box::new(App::new(cc)))))
 }
 

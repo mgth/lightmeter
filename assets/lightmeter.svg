@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>LightMeter</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c3140"/>
+      <stop offset="1" stop-color="#12141a"/>
+    </linearGradient>
+    <!-- couleurs spectrales de l'appli (teinte OKLab de la raie), de 420 à 650 nm -->
+    <linearGradient id="spectrum" x1="34" y1="0" x2="222" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0.00" stop-color="#5b14d0"/>
+      <stop offset="0.17" stop-color="#2440ff"/>
+      <stop offset="0.30" stop-color="#00a8ff"/>
+      <stop offset="0.41" stop-color="#00f0b0"/>
+      <stop offset="0.53" stop-color="#40ff20"/>
+      <stop offset="0.65" stop-color="#f4f400"/>
+      <stop offset="0.78" stop-color="#ff8c00"/>
+      <stop offset="1.00" stop-color="#ff1838"/>
+    </linearGradient>
+    <linearGradient id="fade" x1="0" y1="60" x2="0" y2="204" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity="1"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0.8"/>
+    </linearGradient>
+    <mask id="fade-mask">
+      <rect width="256" height="256" fill="url(#fade)"/>
+    </mask>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fff6d8" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#fff6d8" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="tile">
+      <rect x="8" y="8" width="240" height="240" rx="54"/>
+    </clipPath>
+  </defs>
+
+  <!-- tuile -->
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#bg)"/>
+
+  <g clip-path="url(#tile)">
+    <!-- source lumineuse -->
+    <circle cx="70" cy="66" r="38" fill="url(#glow)"/>
+    <circle cx="70" cy="66" r="15" fill="#fff4cf"/>
+    <g stroke="#fff4cf" stroke-width="6" stroke-linecap="round">
+      <line x1="70" y1="36" x2="70" y2="28"/>
+      <line x1="70" y1="96" x2="70" y2="104"/>
+      <line x1="40" y1="66" x2="32" y2="66"/>
+      <line x1="100" y1="66" x2="108" y2="66"/>
+      <line x1="49" y1="45" x2="43" y2="39"/>
+      <line x1="91" y1="87" x2="97" y2="93"/>
+      <line x1="49" y1="87" x2="43" y2="93"/>
+      <line x1="91" y1="45" x2="97" y2="39"/>
+    </g>
+
+    <!-- spectre (pic bleu de LED + bosse du luminophore), rempli aux couleurs spectrales -->
+    <path mask="url(#fade-mask)" fill="url(#spectrum)"
+          d="M34 204 L34 198 C48 196 56 128 68 126 C80 124 84 180 98 180
+             C122 180 130 78 156 78 C182 78 198 170 222 190 L222 204 Z"/>
+    <path fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"
+          d="M34 198 C48 196 56 128 68 126 C80 124 84 180 98 180
+             C122 180 130 78 156 78 C182 78 198 170 222 190"/>
+    <!-- axe -->
+    <line x1="30" y1="206" x2="226" y2="206" stroke="#ffffff" stroke-opacity="0.35" stroke-width="5" stroke-linecap="round"/>
+  </g>
+
+  <!-- liseré -->
+  <rect x="9.5" y="9.5" width="237" height="237" rx="52.5" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="3"/>
+</svg>
